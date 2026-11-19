@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "herdr-latex"
+version = "0.2.0"
+license = "MIT"
+license-files = ["LICENSE"]
+description = "LaTeX editor, compiled PDF preview and agent shell for Herdr"
+requires-python = ">=3.12"
+readme = "README.md"
+dependencies = ["textual>=8,<9", "pillow>=12,<13"]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-asyncio", "ruff", "build"]
+
+[project.scripts]
+herdr-latex = "herdr_latex.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+ignore = ["E501"]

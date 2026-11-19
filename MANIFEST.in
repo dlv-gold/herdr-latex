@@ -1,0 +1,5 @@
+include herdr-plugin.toml requirements*.lock
+recursive-include scripts *.py
+recursive-include examples *.tex
+exclude AGENTS.md
+prune notes

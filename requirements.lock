@@ -1,0 +1,12 @@
+# Runtime and build dependencies, resolved on Python 3.14 / Linux.
+linkify-it-py==2.2.0
+markdown-it-py==4.2.0
+mdit-py-plugins==0.6.1
+mdurl==0.1.2
+pillow==12.3.0
+platformdirs==4.11.9
+Pygments==2.21.0
+rich==15.0.0
+setuptools==84.0.0
+textual==8.2.8
+typing_extensions==4.16.0
