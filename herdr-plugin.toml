@@ -6,7 +6,7 @@ description = "Edit LaTeX beside a compiled PDF, with a shell for your coding ag
 platforms = ["linux"]
 
 [[build]]
-command = ["python3", "scripts/bootstrap.py"]
+command = ["python3", "scripts/bootstrap.py", "--managed"]
 
 [[actions]]
 id = "open"
