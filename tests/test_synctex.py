@@ -88,8 +88,9 @@ async def test_navigation_through_editor_and_preview(paper, graphics, monkeypatc
             expected_row = 2
         else:
             view.show_location(2, 0, 0)
-            click = (3, view.starts[1] - int(view.scroll_y) + 2)
-            expected_row = 0
+            row = view.text_lines.index("Unique destination.")
+            click = (3, row - int(view.scroll_y))
+            expected_row = 2
         app.editor.load_text(root.read_text() + "% unsaved")
         await pilot.click("#pdf", offset=click, control=True)
         assert isinstance(app.screen, Choice)

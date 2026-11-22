@@ -24,8 +24,6 @@ async def test_sidebar_shows_all_files_refreshes_and_moves_up(tmp_path):
     (tmp_path / "figures").mkdir()
     app = Workspace(source, graphics="text", auto_compile=False)
     async with app.run_test(size=(140, 40)) as pilot:
-        assert not app.files.display
-        await pilot.press("f9")
         assert app.files.display
         await eventually(lambda: len(app.files.file_tree.root.children) == 5)
         assert {node.data.path.name for node in app.files.file_tree.root.children} == {
@@ -61,7 +59,6 @@ async def test_create_folder_in_selection_then_new_document(tmp_path):
     existing.mkdir()
     app = Workspace(source, graphics="text", auto_compile=False)
     async with app.run_test(size=(140, 40)) as pilot:
-        await pilot.press("f9")
         await eventually(lambda: child(app.files.file_tree, parent) is not None)
         app.files.file_tree.move_cursor(child(app.files.file_tree, parent))
         await pilot.click("#files-new-folder")
@@ -98,7 +95,6 @@ async def test_sidebar_open_preserves_unsaved_edits_on_cancel(tmp_path):
     app = Workspace(source, graphics="text", auto_compile=False)
     async with app.run_test(size=(140, 40)) as pilot:
         app.editor.load_text("unsaved")
-        await pilot.press("f9")
         await eventually(lambda: child(app.files.file_tree, other) is not None)
         app.files.file_tree.select_node(child(app.files.file_tree, other))
         await pilot.pause()
@@ -118,7 +114,6 @@ async def test_cancel_new_folder_creates_nothing(tmp_path):
     source.write_text("source")
     app = Workspace(source, graphics="text", auto_compile=False)
     async with app.run_test(size=(140, 40)) as pilot:
-        await pilot.press("f9")
         await pilot.click("#files-new-folder")
         app.screen.query_one(Input).value = "cancelled"
         await pilot.press("escape")

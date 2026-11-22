@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -10,15 +11,19 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Button, DirectoryTree, Footer, Header, Input, RichLog, Static, TextArea
+from textual.theme import Theme
+from textual.widgets import Button, DirectoryTree, Footer, Input, RichLog, Static, TextArea
 
 from .compiler import compile_tex
+from .divider import PaneDivider
 from .document import ConflictError, Document, checked_file, create_file
 from .files import FileSidebar
 from .graphics import Graphics
 from .herdr import open_terminal
-from .pdf import document_text, page_image, page_sizes, page_words
+from .pdf import document_words, page_image, page_sizes, page_words
 from .preview import PDFView
+from .review import Passage, read_highlights, save_comment
+from .review_panel import ReviewPanel
 from .synctex import pdf_location, source_location
 from .watch import inputs_changed, source_snapshot
 
@@ -140,32 +145,50 @@ class FilePicker(ModalScreen[Path | None]):
         self.dismiss(None)
 
 
+class SourceEditor(TextArea):
+    # Style visible lines only. An escaped percent is a TeX command.
+    tokens = re.compile(r"\\(?:[A-Za-z@]+|.)|%.*|[{}$]")
+
+    def get_line(self, line_index):
+        line = super().get_line(line_index)
+        for match in self.tokens.finditer(line.plain):
+            token = match[0]
+            color = "#bba6ff" if token.startswith("\\") else "#8c9bb4"
+            line.stylize(color, *match.span())
+        return line
+
+
 class Workspace(App):
     TITLE = "Herdr LaTeX"
+    HORIZONTAL_BREAKPOINTS = [(0, "-compact"), (100, "-wide")]
     CSS = """
-    Screen { background: #181c24; }
-    #tools { height: 3; }
-    #tools Button { min-width: 9; margin-right: 1; }
-    #columns { height: 1fr; }
-    #source-column, #preview-column { width: 1fr; height: 1fr; }
-    #source-column { border-right: solid $accent; }
-    .caption { height: 1; background: #242b37; color: #c9d7e8; padding-left: 1; }
-    TextArea { height: 1fr; }
-    #page-tools { height: 3; }
-    #page-tools Button { min-width: 5; margin-right: 1; }
-    #page-label { width: 1fr; padding: 1 0; }
-    #status { height: 2; color: #bac6d8; }
-    #log { height: 9; border-top: solid $accent; display: none; }
+    #tools { height: 1; background: $surface; }
+    #brand { width: 1fr; min-width: 12; color: $accent; text-style: bold; padding-left: 1; }
+    #tools Button, #page-tools Button { min-width: 3; width: auto; height: 1; padding: 0 1; }
+    Screen.-compact #brand, Screen.-compact #open, Screen.-compact #new,
+    Screen.-compact #save, Screen.-compact #log-button { display: none; }
+    #columns, #source-column, #preview-column { height: 1fr; }
+    #source-column, #preview-column { width: 1fr; }
+    .caption { height: 1; background: $panel; color: $accent; padding-left: 1; text-style: bold; }
+    #source { height: 1fr; background: $background; border: none; padding: 0; }
+    #source .text-area--gutter { color: #8c9bb4; background: $background; }
+    #source .text-area--cursor-line, #source .text-area--cursor-line-gutter { background: $panel; }
+    #page-tools { height: 1; background: $surface; }
+    #page-label { width: 1fr; height: 1; padding-left: 1; }
+    #status { height: auto; max-height: 2; background: $surface; color: #c4cee0; padding-left: 1; }
+    #log { height: 6; max-height: 24%; border-top: solid #3c4359;
+           border-title-color: $accent; background: $background; }
     """
     BINDINGS = [
         Binding("ctrl+s", "save", "Save", priority=True),
+        Binding("f2", "comment", "Comment", priority=True),
         Binding("f4", "show_pdf", "Show in PDF", priority=True),
         Binding("f5", "compile", "Compile", priority=True),
         Binding("ctrl+o", "open", "Open", priority=True),
         Binding("ctrl+n", "new", "New file", priority=True),
-        Binding("ctrl+r", "reload", "Reload", priority=True),
-        Binding("f6", "terminal", "Agent shell", priority=True),
-        Binding("f7", "auto", "Auto build", priority=True),
+        Binding("ctrl+r", "reload", "Reload", priority=True, show=False),
+        Binding("f6", "terminal", "Agent shell", priority=True, show=False),
+        Binding("f7", "auto", "Auto build", priority=True, show=False),
         Binding("f8", "log", "Build log", priority=True),
         Binding("f9", "files", "Files", priority=True),
         Binding("ctrl+q", "close", "Quit", priority=True),
@@ -175,6 +198,19 @@ class Workspace(App):
         self, path=None, *, engine="pdflatex", graphics="auto", auto_compile=True, terminal=False
     ):
         super().__init__()
+        self.register_theme(
+            Theme(
+                name="night-desk",
+                primary="#bba6ff",
+                accent="#bba6ff",
+                foreground="#e1e5ef",
+                background="#141a29",
+                surface="#202739",
+                panel="#292c43",
+                variables={"footer-key-foreground": "#bba6ff"},
+            )
+        )
+        self.theme = "night-desk"
         self.initial_path = path
         self.directory = (
             path.parent if path else Path(os.environ.get("HERDR_LATEX_DIRECTORY", os.getcwd()))
@@ -188,7 +224,7 @@ class Workspace(App):
         self.want_terminal = terminal
         self.terminal_pane = None
         self.terminal_directory = None
-        self.editor = TextArea(
+        self.editor = SourceEditor(
             show_line_numbers=True, tab_behavior="indent", soft_wrap=False, id="source"
         )
         self.preview = PDFView()
@@ -208,21 +244,22 @@ class Workspace(App):
         self.paint_lock = asyncio.Lock()
 
     def compose(self) -> ComposeResult:
-        yield Header()
         with Horizontal(id="tools"):
-            yield Button("Files F9", id="files")
-            yield Button("New file", id="new")
-            yield Button("Open", id="open")
-            yield Button("Save", id="save")
-            yield Button("Compile F5", id="compile", variant="primary")
-            yield Button("Agent shell", id="terminal")
-            yield Button("Auto: on" if self.auto_compile else "Auto: off", id="auto")
-            yield Button("Build log", id="log-button")
+            yield Static("Herdr LaTeX", id="brand")
+            yield Button("Files F9", id="files", compact=True)
+            yield Button("New file", id="new", compact=True)
+            yield Button("Open", id="open", compact=True)
+            yield Button("Save", id="save", compact=True)
+            yield Button("Compile F5", id="compile", compact=True, variant="primary")
+            yield Button("Agent shell", id="terminal", compact=True)
+            yield Button("Auto: on" if self.auto_compile else "Auto: off", id="auto", compact=True)
+            yield Button("Build log", id="log-button", compact=True)
         with Horizontal(id="columns"):
             yield self.files
             with Vertical(id="source-column"):
                 yield Static("LaTeX source", classes="caption", id="source-label", markup=False)
                 yield self.editor
+            yield PaneDivider()
             with Vertical(id="preview-column"):
                 yield Static("Compiled PDF", classes="caption")
                 with Horizontal(id="page-tools"):
@@ -230,13 +267,23 @@ class Workspace(App):
                     yield Button(
                         "Copy",
                         id="copy-pdf",
+                        compact=True,
                         disabled=True,
                         tooltip="Copy selected PDF text (Ctrl+C)",
                     )
-                    yield Button("−", id="zoom-out")
-                    yield Button("+", id="zoom-in")
+                    yield Button(
+                        "Comment",
+                        id="comment-pdf",
+                        compact=True,
+                        disabled=True,
+                        tooltip="Comment on selected PDF words (F2)",
+                    )
+                    yield Button("−", id="zoom-out", compact=True)
+                    yield Button("+", id="zoom-in", compact=True)
                 yield self.preview
-        yield RichLog(id="log", wrap=True, markup=False, max_lines=2000)
+        log = RichLog(id="log", wrap=True, markup=False, max_lines=2000)
+        log.border_title = "Build log  ·  F8"
+        yield log
         yield Static(
             "Choose a root .tex file. F6 opens a shell for your agent.", id="status", markup=False
         )
@@ -247,6 +294,8 @@ class Workspace(App):
         return self.document is not None and self.editor.text != self.document.text
 
     async def on_mount(self):
+        self.files.display = self.size.width >= 100
+        self.query_one("#log").display = self.size.height >= 30
         self.set_interval(0.15, self.paint)
         if self.initial_path:
             await self.load_document(self.initial_path)
@@ -259,10 +308,12 @@ class Workspace(App):
     def label(self):
         if self.document:
             state = " [DISK CHANGED]" if self.conflict else " *" if self.dirty else ""
-            caption = str(self.document.path) + state
+            caption = "Source  ·  " + self.document.path.name + state
             if self.document.path != self.root_path:
                 caption += f"  (root: {self.root_path.name})"
-            self.query_one("#source-label", Static).update(caption)
+            label = self.query_one("#source-label", Static)
+            label.update(caption)
+            label.tooltip = str(self.document.path)
 
     def on_text_area_changed(self, event: TextArea.Changed):
         self.label()
@@ -510,11 +561,12 @@ class Workspace(App):
             await asyncio.gather(self.page_task, return_exceptions=True)
         try:
             sizes = await asyncio.to_thread(page_sizes, pdf)
-            texts = None if self.backend.enabled else await asyncio.to_thread(document_text, pdf)
+            texts = None if self.backend.enabled else await asyncio.to_thread(document_words, pdf)
             if generation != self.page_generation:
                 return
             self.pages = len(sizes)
             self.preview.replace(sizes, texts)
+            self.refresh_comments()
             self.preview.prepare(self.backend.cell)
             self.sync_pdf = pdf
             self.update_page_label()
@@ -549,15 +601,8 @@ class Workspace(App):
             return
         generation = self.page_generation
         try:
-            point = event.point
-            if point is None:  # Extracted text has no physical viewport coordinates.
-                layer = await asyncio.to_thread(page_words, pdf, event.page)
-                if not layer.words:
-                    raise ValueError("This page has no extracted text to locate.")
-                x0, y0, x1, y1 = layer.words[0].box
-                point = ((x0 + x1) / 2, (y0 + y1) / 2)
             path, line, column = await asyncio.to_thread(
-                source_location, pdf, self.directory, event.page, *point
+                source_location, pdf, self.directory, event.page, *event.point
             )
             if generation != self.page_generation:
                 return
@@ -626,10 +671,17 @@ class Workspace(App):
     def on_pdfview_selection_changed(self, event: PDFView.SelectionChanged):
         selected = self.preview.has_selection
         self.query_one("#copy-pdf", Button).disabled = not selected
+        self.query_one("#comment-pdf", Button).disabled = not selected and not self.query(
+            ReviewPanel
+        )
         if selected:
-            self.status(
-                "PDF text selected. Press Ctrl+C or Copy to copy; Escape clears the selection."
-            )
+            selection = self.preview.review_selection()
+            if selection and selection.anchor == selection.head:
+                page, index = selection.head
+                if message := self.preview.marked_words.get(page, {}).get(index):
+                    self.status(message)
+                    return
+            self.status("PDF text selected. F2 adds a comment · Ctrl+C copies · Escape clears.")
 
     def on_pdfview_copy_requested(self, event: PDFView.CopyRequested):
         self.action_copy_pdf()
@@ -637,28 +689,106 @@ class Workspace(App):
     def action_copy_pdf(self):
         self.run_worker(self.copy_pdf_selection(), group="pdf-copy", exclusive=True)
 
-    async def copy_pdf_selection(self):
+    async def selected_layers(self, selection):
         generation = self.page_generation
+        layers = {}
+        for page in selection.pages:
+            layer = self.preview.text_layers.get(page)
+            if layer is None:
+                if self.pdf is None:
+                    raise ValueError("Compile a PDF first.")
+                layer = await asyncio.to_thread(page_words, self.pdf, page + 1)
+            if generation != self.page_generation:
+                raise ValueError("The PDF changed. Select the passage again.")
+            layers[page] = layer
+        return layers
+
+    def refresh_comments(self):
+        highlights, errors = read_highlights(self.root_path)
+        self.preview.set_highlights(highlights)
+        if errors:
+            self.query_one("#log", RichLog).write("Unreadable review notes: " + ", ".join(errors))
+
+    async def action_comment(self):
+        if self.screen is not self.preview.screen:
+            return
+        if panel := self.query_one_optional(ReviewPanel):
+            panel.input.focus()
+            return
+        selection = self.preview.review_selection()
+        if not selection or not self.root_path:
+            self.status("Drag over PDF words, then press F2 to add a comment.")
+            return
+        root, pdf, generation = self.root_path, self.sync_pdf, self.page_generation
+        try:
+            layers = await self.selected_layers(selection)
+            quote = selection.text(layers)
+            passages = []
+            for page, layer in layers.items():
+                indices = selection.indices(page, len(layer.words))
+                if indices:
+                    passages.append(
+                        Passage(
+                            page + 1, indices.start, tuple(layer.words[i].text for i in indices)
+                        )
+                    )
+            if not passages:
+                raise ValueError("Select a passage with PDF text.")
+            first = passages[0]
+            x0, y0, x1, y1 = layers[first.page - 1].words[first.start].box
+            source = None
+            if pdf:
+                try:
+                    path, line, column = await asyncio.to_thread(
+                        source_location, pdf, root.parent, first.page, (x0 + x1) / 2, (y0 + y1) / 2
+                    )
+                    source = {
+                        "file": os.path.relpath(path, root.parent),
+                        "line": line,
+                        "column": column,
+                    }
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass  # The PDF quote remains usable without a SyncTeX match.
+            if self.page_generation != generation:
+                raise ValueError("The PDF changed. Select the passage again.")
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            self.status(str(exc))
+            return
+
+        panel = ReviewPanel(root, passages, quote, source)
+        await self.query_one("#preview-column").mount(panel)
+        panel.input.focus()
+
+    async def on_review_panel_finished(self, event: ReviewPanel.Finished):
+        panel = event.panel
+        if not panel.is_attached:
+            return
+        if event.message is not None:
+            try:
+                path = save_comment(
+                    panel.root_path, panel.passages, panel.quote, panel.source, event.message
+                )
+            except OSError as exc:
+                self.status(f"Could not save review comment: {exc}")
+                panel.input.focus()
+                return
+            if self.root_path == panel.root_path:
+                self.refresh_comments()
+                self.preview.action_clear_mark()
+            self.status(f"Review comment saved in {path.parent.name}/ for your agent.")
+        await panel.remove()
+        self.query_one("#comment-pdf", Button).disabled = not self.preview.has_selection
+        self.preview.focus()
+
+    async def copy_pdf_selection(self):
         selection = self.preview.word_selection
         try:
             if self.preview.text_mode:
                 text = self.preview.selected_text()
             elif selection is not None:
-                layers = {}
-                for page in selection.pages:
-                    layer = self.preview.text_layers.get(page)
-                    if layer is None:
-                        if self.pdf is None:
-                            raise ValueError("Compile a PDF before copying text")
-                        self.status("Preparing selected PDF text…")
-                        layer = await asyncio.to_thread(page_words, self.pdf, page + 1)
-                    if (
-                        generation != self.page_generation
-                        or selection != self.preview.word_selection
-                    ):
-                        return
-                    layers[page] = layer
-                    self.preview.cache_words(page, layer)
+                layers = await self.selected_layers(selection)
+                if selection != self.preview.word_selection:
+                    return
                 text = selection.text(layers)
             else:
                 text = ""
@@ -775,7 +905,9 @@ class Workspace(App):
             "auto": self.action_auto,
             "log-button": self.action_log,
         }
-        if event.button.id == "terminal":
+        if event.button.id == "comment-pdf":
+            await self.action_comment()
+        elif event.button.id == "terminal":
             await self.action_terminal()
         elif event.button.id == "zoom-in":
             self.change_zoom(1.25)
@@ -785,7 +917,18 @@ class Workspace(App):
             actions[event.button.id]()
 
     def action_close(self):
-        self.ask_discard(self.exit)
+        panel = self.query_one_optional(ReviewPanel)
+        if panel and panel.input.text.strip():
+            edits = " and source edits" if self.dirty else ""
+            self.push_screen(
+                Choice(
+                    f"Discard the unsaved comment{edits} and quit?",
+                    [("Keep editing", "cancel"), ("Discard", "discard")],
+                ),
+                lambda result: self.exit() if result == "discard" else None,
+            )
+        else:
+            self.ask_discard(self.exit)
 
     async def cancel_work(self):
         self.pending_build = False

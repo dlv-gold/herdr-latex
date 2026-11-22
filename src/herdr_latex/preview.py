@@ -5,7 +5,7 @@ from bisect import bisect_right
 from collections import OrderedDict
 
 from PIL import Image, ImageDraw
-from rich.segment import Segment
+from rich.cells import cell_len, get_character_cell_size
 from rich.text import Text
 from textual import events
 from textual.binding import Binding
@@ -22,7 +22,7 @@ class PDFView(ScrollView):
     SCALED_CACHE_PIXELS = 20_000_000  # At most 60 MB of RGB display tiles.
     can_focus = True
     ALLOW_SELECT = True
-    DEFAULT_CSS = "PDFView { height: 1fr; background: #30343b; scrollbar-gutter: stable; }"
+    DEFAULT_CSS = "PDFView { height: 1fr; background: #373e4e; scrollbar-gutter: stable; }"
     BINDINGS = [
         Binding("ctrl+c", "copy", "Copy selection", show=False),
         Binding("escape", "clear_mark", "Clear selection", show=False),
@@ -50,6 +50,9 @@ class PDFView(ScrollView):
         self.scaled_pixels = 0
         self.errors = set()
         self.text_layers = {}
+        self.text_rows = {}
+        self.highlights = {}
+        self.marked_words = {}
         self.text_errors = set()
         self.word_selection = None
         self.native_selection = None
@@ -96,6 +99,9 @@ class PDFView(ScrollView):
         self.clear_scaled()
         self.errors.clear()
         self.text_layers.clear()
+        self.text_rows.clear()
+        self.marked_words.clear()
+        self.highlights.clear()
         self.text_errors.clear()
         self._layout_key = None
         self.revision += 1
@@ -104,13 +110,23 @@ class PDFView(ScrollView):
             self.starts, self.heights = [], []
             for index in range(len(sizes)):
                 self.starts.append(len(self.text_lines))
-                page = text_pages[index] if index < len(text_pages) else ""
-                lines = [f"Page {index + 1}", "", *page.splitlines()]
-                self.heights.append(len(lines))
-                self.text_lines.extend([*lines, "", ""])
+                layer = text_pages[index]
+                self.text_layers[index] = layer
+                self.text_lines.extend([f"Page {index + 1}", ""])
+                for _, indices in layer.lines:
+                    spans = []
+                    column = 0
+                    for i in indices:
+                        end = column + len(layer.words[i].text)
+                        spans.append((column, end, i))
+                        column = end + 1
+                    self.text_rows[len(self.text_lines)] = index, spans
+                    self.text_lines.append(" ".join(layer.words[i].text for i in indices))
+                self.heights.append(len(self.text_lines) - self.starts[-1])
+                self.text_lines.extend(["", ""])
             self.text = "\n".join(self.text_lines)
             self._text_size = Size(
-                max((len(line) for line in self.text_lines), default=1), len(self.text_lines)
+                max((cell_len(line) for line in self.text_lines), default=1), len(self.text_lines)
             )
         else:
             self.text_lines, self.text = [], ""
@@ -239,15 +255,38 @@ class PDFView(ScrollView):
 
     def cache_words(self, page, words):
         self.text_layers[page] = words
+        self.match_highlights(page)
         self.prune_text_layers()
         self.revision += 1
 
+    def set_highlights(self, highlights):
+        self.highlights = highlights
+        self.marked_words.clear()
+        for page in self.text_layers:
+            self.match_highlights(page)
+        self.revision += 1
+        self.refresh()
+
+    def match_highlights(self, page):
+        marks = {}
+        for passage, message in self.highlights.get(page, ()):
+            indices = passage.locate(self.text_layers[page])
+            if indices is not None:
+                marks.update((i, message) for i in indices)
+        if marks:
+            self.marked_words[page] = marks
+        else:
+            self.marked_words.pop(page, None)
+
     def prune_text_layers(self):
+        if self.text_mode:
+            return
         selected = self.word_selection.pages if self.word_selection else ()
         visible = self.visible_pages()
         for page in list(self.text_layers):
             if page not in self.images and page not in visible and page not in selected:
                 self.text_layers.pop(page)
+                self.marked_words.pop(page, None)
 
     @property
     def has_selection(self):
@@ -265,17 +304,51 @@ class PDFView(ScrollView):
         if not self.text_mode:
             return None
         lines = []
-        for row, line in enumerate(self.text_lines):
+        for row in self.selected_rows(selection):
+            line = self.text_lines[row]
             if (span := selection.get_span(row)) is not None:
                 start, end = span
                 lines.append(line[start : None if end < 0 else end])
         return "\n".join(lines), "\n"
 
+    def selected_rows(self, selection):
+        start = selection.start.y if selection.start else 0
+        stop = selection.end.y + 1 if selection.end else len(self.text_lines)
+        return range(max(0, start), min(stop, len(self.text_lines)))
+
+    def review_selection(self):
+        if not self.text_mode:
+            return self.word_selection
+        if self.native_selection is None:
+            return None
+        first = last = None
+        for row in self.selected_rows(self.native_selection):
+            if row not in self.text_rows:
+                continue
+            page, spans = self.text_rows[row]
+            selected = self.native_selection.get_span(row)
+            if selected is None:
+                continue
+            left, right = selected
+            for start, end, index in spans:
+                if end > left and (right < 0 or start < right) and right != left:
+                    last = page, index
+                    if first is None:
+                        first = last
+        return WordSelection(first, last) if first is not None else None
+
     def selection_updated(self, selection):
         if self.text_mode:
+            # Textual clears the screen selection on a toolbar click. Keep the
+            # selected passage available until Copy or Comment consumes it.
+            if selection is None and getattr(self.app.focused, "id", None) in {
+                "copy-pdf",
+                "comment-pdf",
+            }:
+                return
             self.native_selection = selection
             self.refresh()
-            self.post_message(self.SelectionChanged())
+            self.post_message(self.SelectionChanged().set_sender(self))
 
     def on_mount(self):
         self.drag_timer = self.set_interval(0.1, self.update_drag, pause=True)
@@ -312,8 +385,18 @@ class PDFView(ScrollView):
         page = bisect_right(self.starts, row) - 1
         if page < 0 or row >= self.starts[page] + self.heights[page]:
             return
-        point = None
-        if not self.text_mode:
+        if self.text_mode:
+            if row not in self.text_rows:
+                return
+            line = self.text_lines[row]
+            column = self.character_at_cell(line, x + int(self.scroll_x))
+            _, spans = self.text_rows[row]
+            index = next((i for start, end, i in spans if start <= column < end), None)
+            if index is None:
+                return
+            x0, y0, x1, y1 = self.text_layers[page].words[index].box
+            point = ((x0 + x1) / 2, (y0 + y1) / 2)
+        else:
             left, top = self.page_origin(page)
             px = (x + 0.5) * self.cell[0] - left
             py = (y + 0.5) * self.cell[1] - top
@@ -387,7 +470,7 @@ class PDFView(ScrollView):
             if self.drag_timer:
                 self.drag_timer.pause()
             self.release_mouse()
-            self.post_message(self.SelectionChanged())
+            self.post_message(self.SelectionChanged().set_sender(self))
 
     def update_drag(self):
         if not self.dragging or not self.is_attached or self.pointer is None:
@@ -411,7 +494,7 @@ class PDFView(ScrollView):
     def mark_changed(self):
         self.revision += 1
         self.prune_text_layers()
-        self.post_message(self.SelectionChanged())
+        self.post_message(self.SelectionChanged().set_sender(self))
 
     def action_clear_mark(self):
         self.word_selection = None
@@ -426,29 +509,37 @@ class PDFView(ScrollView):
         self.revision += 1
         self.prune_text_layers()
         self.refresh()
-        self.post_message(self.SelectionChanged())
+        self.post_message(self.SelectionChanged().set_sender(self))
 
     def action_copy(self):
         self.post_message(self.CopyRequested())
+
+    @staticmethod
+    def character_at_cell(text, cell):
+        width = 0
+        for index, char in enumerate(text):
+            width += get_character_cell_size(char)
+            if width > cell:
+                return index
+        return len(text)
 
     def render_line(self, y):
         row = int(self.scroll_y) + y
         text = self.text_lines[row] if row < len(self.text_lines) else ""
         width = self.scrollable_content_region.width
-        start = int(self.scroll_x)
-        if self.text_mode and self.native_selection:
-            line = Text(text)
-            if (span := self.native_selection.get_span(row)) is not None:
-                line.stylize("black on #a9c7ff", span[0], None if span[1] < 0 else span[1])
-            return (
-                Strip(list(line.render(self.app.console)))
-                .apply_style(self.rich_style)
-                .crop(start, start + width)
-                .adjust_cell_length(width, self.rich_style)
-                .apply_offsets(start, row)
-            )
+        line = Text(text)
+        if row in self.text_rows:
+            page, spans = self.text_rows[row]
+            marks = self.marked_words.get(page, {})
+            for start, end, index in spans:
+                if index in marks:
+                    line.stylize("#141a29 on #dfc178", start, end)
+        if self.native_selection and (span := self.native_selection.get_span(row)) is not None:
+            line.stylize("black on #a9c7ff", span[0], None if span[1] < 0 else span[1])
+        start = self.character_at_cell(text, int(self.scroll_x)) if self.scroll_x else 0
         return (
-            Strip([Segment(text[start:], self.rich_style)])
+            Strip(list(line[start:].render(self.app.console)))
+            .apply_style(self.rich_style)
             .adjust_cell_length(width, self.rich_style)
             .apply_offsets(start, row)
         )
@@ -459,7 +550,7 @@ class PDFView(ScrollView):
         width, height = region.width * cell[0], region.height * cell[1]
         if self.text_mode or not self.sizes or min(width, height) < 1:
             return None
-        canvas = Image.new("RGB", (width, height), "#30343b")
+        canvas = Image.new("RGB", (width, height), "#373e4e")
         document_width = self.virtual_size.width * cell[0]
         scroll_x = min(int(self.scroll_x) * cell[0], max(0, document_width - width))
         for page in self.visible_pages():
@@ -486,7 +577,7 @@ class PDFView(ScrollView):
                     canvas.paste(
                         tile.crop((left, first - row, right, last - row)), (max(0, x), y + first)
                     )
-        if self.word_selection:
+        if self.word_selection or self.marked_words:
             overlay = Image.new("RGBA", canvas.size)
             draw = ImageDraw.Draw(overlay)
             for page in self.visible_pages():
@@ -498,7 +589,14 @@ class PDFView(ScrollView):
                     self.widths[page][0] / layer.width,
                     self.widths[page][1] / layer.height,
                 )
-                for index in self.word_selection.indices(page, len(layer.words)):
+                colors = dict.fromkeys(self.marked_words.get(page, ()), (248, 189, 62, 120))
+                if self.word_selection:
+                    colors.update(
+                        dict.fromkeys(
+                            self.word_selection.indices(page, len(layer.words)), (65, 125, 245, 105)
+                        )
+                    )
+                for index, color in colors.items():
                     x0, y0, x1, y1 = layer.words[index].box
                     box = (
                         max(0, x + x0 * scale_x),
@@ -507,6 +605,6 @@ class PDFView(ScrollView):
                         min(height, y + y1 * scale_y),
                     )
                     if box[2] > box[0] and box[3] > box[1]:
-                        draw.rectangle(box, fill=(65, 125, 245, 105))
+                        draw.rectangle(box, fill=color)
             canvas = Image.alpha_composite(canvas.convert("RGBA"), overlay).convert("RGB")
         return canvas

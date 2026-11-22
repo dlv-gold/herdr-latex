@@ -68,11 +68,12 @@ class NewFolder(ModalScreen[Path | None]):
 
 class FileSidebar(Vertical):
     DEFAULT_CSS = """
-    FileSidebar { display: none; width: 30; min-width: 18; max-width: 35%; height: 1fr; border-right: solid $accent; }
-    #files-path { height: 2; background: #242b37; padding-left: 1; }
-    #files-actions, #files-navigation { height: 3; }
-    #files-actions Button { min-width: 10; width: 1fr; }
-    #files-navigation Button { min-width: 6; width: 1fr; }
+    FileSidebar { display: none; width: 26; min-width: 21; max-width: 32%; height: 1fr; background: $surface; border-right: solid #3c4359; }
+    #files-path { height: 1; background: $panel; color: $accent; text-style: bold; padding-left: 1; }
+    #files-actions, #files-navigation { height: 1; }
+    #files-actions Button { min-width: 6; width: 1fr; height: 1; padding: 0; }
+    #files-new-folder { min-width: 12; }
+    #files-navigation Button { min-width: 4; width: 1fr; height: 1; padding: 0; }
     #files-tree { height: 1fr; }
     """
 
@@ -100,14 +101,16 @@ class FileSidebar(Vertical):
         return self.query_one("#files-tree", DirectoryTree)
 
     def compose(self):
-        yield Static(str(self.directory), id="files-path", markup=False)
-        with Horizontal(id="files-actions"):
-            yield Button("New file", id="files-new-file")
-            yield Button("New folder", id="files-new-folder")
-        with Horizontal(id="files-navigation"):
-            yield Button("Up", id="files-up")
-            yield Button("Refresh", id="files-refresh")
+        caption = Static("Project", id="files-path")
+        caption.tooltip = str(self.directory)
+        yield caption
         yield DirectoryTree(self.directory, id="files-tree")
+        with Horizontal(id="files-actions"):
+            yield Button("New file", id="files-new-file", compact=True)
+            yield Button("New folder", id="files-new-folder", compact=True)
+        with Horizontal(id="files-navigation"):
+            yield Button("Up", id="files-up", compact=True)
+            yield Button("Refresh", id="files-refresh", compact=True)
 
     @property
     def selected_directory(self) -> Path:
@@ -120,7 +123,7 @@ class FileSidebar(Vertical):
         if directory != self.directory:
             self.directory = directory
             self.file_tree.path = directory
-            self.query_one("#files-path", Static).update(str(directory))
+            self.query_one("#files-path", Static).tooltip = str(directory)
 
     def follow_document(self, path: Path):
         # Keep the project tree when opening a document in a nested folder.

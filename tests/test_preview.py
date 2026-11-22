@@ -81,7 +81,7 @@ async def test_scroll_frame_contains_both_pages_and_gap(tmp_path):
         await app.paint()
         frame = capture.frames[-1][0]
         assert frame.getpixel((20, 0)) == (255, 0, 0)
-        assert frame.getpixel((20, 3 * 16)) == (48, 52, 59)
+        assert frame.getpixel((20, 3 * 16)) == (55, 62, 78)
         assert frame.getpixel((20, 5 * 16)) == (0, 0, 255)
         before = float(app.preview.scroll_y)
         app.preview.post_message(
@@ -141,3 +141,54 @@ async def test_long_pdf_loads_visible_pages_and_keeps_scroll_after_rebuild(tmp_p
         await pilot.pause()
         await app.paint()
         assert app.preview.reading_position() == position
+
+
+async def test_resize_source_and_pdf_with_divider(tmp_path):
+    path = tmp_path / "main.tex"
+    path.write_text("source")
+    app = Workspace(path, graphics="text", auto_compile=False)
+    app.backend = CaptureGraphics()
+    async with app.run_test(size=(140, 36)) as pilot:
+        source = app.query_one("#source-column")
+        preview = app.query_one("#preview-column")
+        divider = app.query_one("#pane-divider")
+        view = app.preview
+        view.replace([(600, 900)] * 3)
+        await pilot.pause()
+        view.show_location(2, 300, 450)
+        page = view.current_page
+        original = source.region.width
+        initial_height = source.region.height
+
+        await pilot.mouse_down(divider, offset=(0, 3))
+        target = divider.region.x - 15, divider.region.y + 3
+        await pilot.hover(offset=target)
+        await pilot.mouse_up(offset=target)
+        await pilot.pause()
+        assert source.region.width == original - 15
+        assert preview.region.width > source.region.width
+        assert source.region.height == initial_height
+        assert app.mouse_captured is None
+        await app.paint()
+        assert tuple(view.scrollable_content_region) == app.backend.frames[-1][1:]
+        assert view.current_page == page
+
+        await pilot.press("right")
+        assert source.region.width == original - 14
+        await pilot.press("left")
+        assert source.region.width == original - 15
+        share = source.region.width / (source.region.width + preview.region.width)
+        await pilot.press("f9")
+        await pilot.resize_terminal(88, 26)
+        await pilot.pause()
+        assert abs(source.region.width - share * (source.region.width + preview.region.width)) <= 1
+
+        await pilot.mouse_down(divider)
+        await pilot.hover(offset=(87, 3))
+        await pilot.mouse_up(offset=(87, 3))
+        assert source.region.width > preview.region.width >= 24
+        await pilot.press("home")
+        assert abs(source.region.width - preview.region.width) <= 1
+        await pilot.click("#source")
+        await pilot.press("right")
+        assert app.editor.cursor_location == (0, 1)

@@ -10,6 +10,9 @@ from pathlib import Path
 
 from PIL import Image
 
+# These characters can occur in Poppler's glyph text but are forbidden in XML 1.0.
+_INVALID_XML_GLYPHS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
 
 @dataclass(frozen=True)
 class PDFWord:
@@ -58,27 +61,40 @@ class PDFWords:
         return best[1], best[0]
 
 
-def page_words(path: Path, page: int) -> PDFWords:
+def _word_layers(path: Path, *page_range: str) -> list[PDFWords]:
     result = subprocess.run(
-        ["pdftotext", "-bbox-layout", "-f", str(page), "-l", str(page), str(path), "-"],
+        ["pdftotext", "-bbox-layout", "-enc", "UTF-8", *page_range, str(path), "-"],
         capture_output=True,
         check=True,
-        timeout=15,
+        timeout=20,
     )
     try:
-        element = ET.fromstring(result.stdout).find(".//{*}page")
-        if element is None:
+        layers = []
+        xml = _INVALID_XML_GLYPHS.sub("\ufffd", result.stdout.decode("utf-8", errors="replace"))
+        for element in ET.fromstring(xml).findall(".//{*}page"):
+            words = []
+            for line, node in enumerate(element.findall(".//{*}line")):
+                for word in node.findall("{*}word"):
+                    box = tuple(float(word.attrib[key]) for key in ("xMin", "yMin", "xMax", "yMax"))
+                    words.append(PDFWord("".join(word.itertext()), box, line))
+            layers.append(
+                PDFWords(
+                    float(element.attrib["width"]), float(element.attrib["height"]), tuple(words)
+                )
+            )
+        if not layers:
             raise ValueError("Could not read the PDF text layer")
-        words = []
-        for line, node in enumerate(element.findall(".//{*}line")):
-            for word in node.findall("{*}word"):
-                box = tuple(float(word.attrib[key]) for key in ("xMin", "yMin", "xMax", "yMax"))
-                words.append(PDFWord("".join(word.itertext()), box, line))
-        return PDFWords(
-            float(element.attrib["width"]), float(element.attrib["height"]), tuple(words)
-        )
+        return layers
     except (ET.ParseError, KeyError) as exc:
         raise ValueError("Could not read the PDF text layer") from exc
+
+
+def page_words(path: Path, page: int) -> PDFWords:
+    return _word_layers(path, "-f", str(page), "-l", str(page))[0]
+
+
+def document_words(path: Path) -> list[PDFWords]:
+    return _word_layers(path)
 
 
 def page_count(path: Path) -> int:

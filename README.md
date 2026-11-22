@@ -8,10 +8,10 @@ and the lower agent shell are optional.
 
 ```text
 ┌───────────────────────┬───────────────────────┐
-│ LaTeX source          │ Compiled PDF           │
+│ Project · LaTeX source│ Compiled PDF           │
 │                       │ Pages, zoom, scrolling │
 ├───────────────────────┴───────────────────────┤
-│ Shell: start your coding agent here           │
+│ Build log                                     │
 └───────────────────────────────────────────────┘
 ```
 
@@ -84,6 +84,14 @@ change its directory yourself when it is at a shell prompt.
 
 ## Controls
 
+The Build Bench workspace uses a navy background and lavender accents. It
+opens the project tree in terminals at least 100 columns wide and the build log
+in terminals at least 30 rows tall. F9 and F8 toggle them at any size.
+
+Drag the vertical divider between the TeX source and PDF. Move it left to widen
+the PDF or right to widen the editor. With the divider focused, **Left** and
+**Right** move it one column, and **Home** restores equal widths.
+
 Click **Files F9** or press **F9** to show or hide the file sidebar. It lists all
 files and folders, including hidden files. Expand folders and select a `.tex`
 file to open it; unsaved edits require confirmation before switching documents.
@@ -112,6 +120,7 @@ You can also create a document from a Herdr shell:
 | Ctrl+N | Create a starter `.tex` document |
 | Ctrl+O | Choose a root `.tex` file |
 | Ctrl+S | Save; resolve an external-edit conflict if needed |
+| F2 / Comment | Add a review comment to the selected PDF words |
 | F4 | Show the source cursor's location in the last compiled PDF |
 | Ctrl+click in the PDF | Open the corresponding source line |
 | F5 | Save and compile |
@@ -129,7 +138,7 @@ You can also create a document from a Herdr shell:
 | Ctrl+Q | Exit editor; confirm unsaved edits |
 
 The editor supports selection, undo/redo and line numbers through Textual's
-TextArea. It currently displays plain LaTeX source without syntax highlighting.
+TextArea. Commands appear in lavender, with comments and delimiters in muted slate.
 
 The PDF preview stacks all pages vertically, with gaps between pages. Scroll
 over the preview with the mouse wheel or use its scrollbar; the page indicator
@@ -141,7 +150,7 @@ Press **F4** on a source line to reveal it in the rendered PDF. **Ctrl+click**
 a typeset line to jump back to its source. If the line comes from an included
 `.tex` file, the editor opens that file and keeps compiling the original root.
 Switching source files prompts before discarding unsaved edits. In text preview,
-F4 reveals the page and Ctrl+click locates its first extracted word. Both
+F4 reveals the page and Ctrl+click uses the word under the pointer. Both
 directions use the last successful build. Press F5 to refresh the map after edits.
 
 Click and drag over PDF text to mark it in blue. Copy with **Ctrl+C** while the
@@ -151,6 +160,24 @@ the preview to scroll while selecting. The mark stays aligned during zoom and
 resizing; rebuilding the PDF clears it. Selection uses the PDF's embedded text
 layer, which normal TeX output provides; image-only scanned pages have no text
 to select. Clipboard transfer uses the terminal's clipboard support.
+
+### Review a passage with your agent
+
+1. Drag over PDF text, then click **Comment** or press **F2**. A small panel below
+   the PDF shows the selected passage. You can edit the TeX source or scroll the
+   PDF while drafting. **F2** returns to the draft. Click **Save comment** or
+   press **Ctrl+Enter** in the panel to save.
+2. The passage is highlighted in gold. Each comment is saved as a separate JSON
+   file next to the root document, in a folder such as `main.tex.comments/`.
+   It records the request, selected text, PDF page numbers, and the source file
+   and line when SyncTeX can locate them. This works with rendered and text previews.
+3. Open your agent shell with **F6** and ask your agent, for example,
+   “Read the open comments in `main.tex.comments/`, edit the cited TeX files,
+   and set each completed comment’s `status` to `resolved`.”
+4. A successful rebuild reloads the comments. Press **F5** to refresh after
+   status-only changes. Open highlights reappear when their words still match
+   on the recorded page. If a passage moves to another page or is rewritten,
+   the comment file retains the original quote and source hint.
 
 Options for direct CLI use:
 

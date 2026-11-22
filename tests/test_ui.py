@@ -82,8 +82,9 @@ async def test_compile_scroll_and_agent_rebuild(tmp_path):
         await eventually(lambda: "Agent revision" in app.preview.text)
         assert app.preview.reading_position() == old_position
         assert "Agent revision" in app.editor.text
-        await pilot.press("f8")
         assert app.query_one("#log").display
+        await pilot.press("f8")
+        assert not app.query_one("#log").display
 
 
 async def test_terminal_failure_is_visible(tmp_path, monkeypatch):

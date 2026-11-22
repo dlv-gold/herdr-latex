@@ -128,7 +128,7 @@ async def test_viewport_tiles_match_full_page_resizing(tmp_path):
             for row in (0, 14, 16, 17, 37):
                 view.scroll_to(y=row, animate=False, immediate=True)
                 actual = view.frame((8, 16))
-                expected = Image.new("RGB", actual.size, "#30343b")
+                expected = Image.new("RGB", actual.size, "#373e4e")
                 x, y = view.page_origin(0)
                 expected.paste(
                     image.resize(view.widths[0], Image.Resampling.LANCZOS), (int(x), int(y))

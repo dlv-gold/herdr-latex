@@ -6,7 +6,35 @@ from pathlib import Path
 import pytest
 
 from herdr_latex.compiler import compile_tex
-from herdr_latex.pdf import document_text, page_count, page_image, page_sizes, page_text, page_words
+from herdr_latex.pdf import (
+    document_text,
+    document_words,
+    page_count,
+    page_image,
+    page_sizes,
+    page_text,
+    page_words,
+)
+
+
+@pytest.mark.skipif(
+    not all(shutil.which(tool) for tool in ("latexmk", "pdflatex", "pdftotext")),
+    reason="Needs pdfTeX and Poppler",
+)
+async def test_unmapped_tex_glyph_preserves_selectable_words_on_later_page(tmp_path):
+    path = tmp_path / "glyph.tex"
+    path.write_text(
+        r"\documentclass{article}\pdfgentounicode=1\pdfglyphtounicode{A}{0010}"
+        r"\begin{document}First page.\newpage Second page.\newpage Before A after.\end{document}"
+    )
+    result = await compile_tex(path)
+    assert result.success, result.log
+    layer = page_words(result.pdf, 3)
+    assert [word.text for word in layer.words[:3]] == ["Before", "\ufffd", "after."]
+    assert document_words(result.pdf)[2] == layer
+    for i, word in enumerate(layer.words[:3]):
+        x0, y0, x1, y1 = word.box
+        assert layer.nearest_word((x0 + x1) / 2, (y0 + y1) / 2) == (i, 0)
 
 
 @pytest.mark.skipif(

@@ -131,7 +131,7 @@ async def test_text_fallback_mouse_selection_and_copy(tmp_path):
     app = Workspace(source, graphics="text", auto_compile=False)
     async with app.run_test(size=(120, 36)) as pilot:
         view = app.preview
-        view.replace([(600, 900)], ["Alpha beta\nGamma delta"])
+        view.replace([(600, 900)], [words()])
         await pilot.pause()
         await pilot.mouse_down("#pdf", offset=(0, 4))
         await pilot.hover("#pdf", offset=(4, 4))
