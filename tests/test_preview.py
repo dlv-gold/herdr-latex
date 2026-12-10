@@ -72,17 +72,20 @@ async def test_scroll_frame_contains_both_pages_and_gap(tmp_path):
     capture = CaptureGraphics()
     app.backend = capture
     async with app.run_test(size=(120, 36)) as pilot:
-        app.preview.replace([(100, 100), (100, 100)])
-        app.preview.cache_image(0, Image.new("RGB", (100, 100), "red"))
-        app.preview.cache_image(1, Image.new("RGB", (100, 100), "blue"))
+        # Leave room to scroll beyond the gap even with the build log hidden.
+        page_size = (100, 200)
+        app.preview.replace([page_size, page_size])
+        app.preview.cache_image(0, Image.new("RGB", page_size, "red"))
+        app.preview.cache_image(1, Image.new("RGB", page_size, "blue"))
         await pilot.pause()
         app.preview.prepare(capture.cell)
         app.preview.scroll_to(y=app.preview.starts[1] - 4, animate=False, immediate=True)
         await app.paint()
         frame = capture.frames[-1][0]
+        _, second_top = app.preview.page_origin(1)
         assert frame.getpixel((20, 0)) == (255, 0, 0)
-        assert frame.getpixel((20, 3 * 16)) == (55, 62, 78)
-        assert frame.getpixel((20, 5 * 16)) == (0, 0, 255)
+        assert frame.getpixel((20, second_top - 16)) == (55, 62, 78)
+        assert frame.getpixel((20, second_top + 16)) == (0, 0, 255)
         before = float(app.preview.scroll_y)
         app.preview.post_message(
             events.MouseScrollDown(app.preview, 2, 2, 0, 0, 0, False, False, False)
@@ -187,6 +190,7 @@ async def test_resize_source_and_pdf_with_divider(tmp_path):
         await pilot.hover(offset=(87, 3))
         await pilot.mouse_up(offset=(87, 3))
         assert source.region.width > preview.region.width >= 24
+        assert preview.region.contains_region(app.query_one("#jump-pdf").region)
         await pilot.press("home")
         assert abs(source.region.width - preview.region.width) <= 1
         await pilot.click("#source")

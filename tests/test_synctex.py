@@ -2,7 +2,7 @@ import shutil
 import subprocess
 
 import pytest
-from textual.widgets import Static
+from textual.widgets import Button, Static
 
 from herdr_latex.compiler import compile_tex
 from herdr_latex.pdf import page_words
@@ -54,7 +54,8 @@ async def test_upgrade_cached_build_and_retain_map_on_error(paper):
 
 
 @pytest.mark.parametrize("graphics", [False, True])
-async def test_navigation_through_editor_and_preview(paper, graphics, monkeypatch):
+@pytest.mark.parametrize("gesture", ["ctrl-click", "jump-button", "ctrl+f4"])
+async def test_navigation_through_editor_and_preview(paper, graphics, gesture, monkeypatch):
     root, included = paper
     app = Workspace(root, graphics="text", auto_compile=False)
     app.backend.enabled = graphics
@@ -62,6 +63,11 @@ async def test_navigation_through_editor_and_preview(paper, graphics, monkeypatc
     app.backend.visible = False
     monkeypatch.setattr(app.backend, "measure", lambda: app.backend.cell)
     async with app.run_test(size=(130, 38)) as pilot:
+        jump = app.query_one("#jump-pdf", Button)
+        assert jump.disabled
+        if gesture == "ctrl+f4":
+            await pilot.press("ctrl+f4")
+            assert "Select a PDF word" in str(app.query_one("#status", Static).render())
         await pilot.press("f4")
         assert "F5" in str(app.query_one("#status", Static).render())
         await pilot.press("f5")
@@ -92,11 +98,34 @@ async def test_navigation_through_editor_and_preview(paper, graphics, monkeypatc
             click = (3, row - int(view.scroll_y))
             expected_row = 2
         app.editor.load_text(root.read_text() + "% unsaved")
-        await pilot.click("#pdf", offset=click, control=True)
+        if gesture != "ctrl-click":
+            if graphics:
+                view.cache_words(1, layer)
+                await pilot.click("#pdf", offset=click)
+            else:
+                await pilot.mouse_down("#pdf", offset=(0, click[1]))
+                await pilot.hover("#pdf", offset=(5, click[1]))
+                await pilot.mouse_up("#pdf", offset=(5, click[1]))
+            await pilot.pause()
+            assert not jump.disabled
+
+        async def request_jump():
+            if gesture == "jump-button":
+                await pilot.click(jump)
+            elif gesture == "ctrl+f4":
+                await pilot.press("ctrl+f4")
+            else:
+                await pilot.click("#pdf", offset=click, control=True)
+
+        await request_jump()
         assert isinstance(app.screen, Choice)
+        if gesture == "ctrl+f4":
+            choice = app.screen
+            await pilot.press("ctrl+f4")
+            assert app.screen is choice
         await pilot.press("escape")
         assert app.document.path == root and app.dirty
-        await pilot.click("#pdf", offset=click, control=True)
+        await request_jump()
         await pilot.click("#discard")
         assert app.document.path == included
         assert app.editor.cursor_location[0] == expected_row
@@ -108,6 +137,8 @@ async def test_navigation_through_editor_and_preview(paper, graphics, monkeypatc
         app.editor.load_text(included.read_text().replace("Unique", "Revised"))
         await pilot.press("f5")
         await app.build_task
+        await pilot.pause()
         assert app.pages == 3
         assert "Revised" in {w.text for w in page_words(app.pdf, 2).words}
         assert not (included.parent / ".herdr-latex").exists()
+        assert jump.disabled

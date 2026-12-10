@@ -164,25 +164,28 @@ class Workspace(App):
     CSS = """
     #tools { height: 1; background: $surface; }
     #brand { width: 1fr; min-width: 12; color: $accent; text-style: bold; padding-left: 1; }
-    #tools Button, #page-tools Button { min-width: 3; width: auto; height: 1; padding: 0 1; }
+    #tools Button, #page-tools Button, #preview-header Button {
+        min-width: 3; width: auto; height: 1; padding: 0 1; }
     Screen.-compact #brand, Screen.-compact #open, Screen.-compact #new,
     Screen.-compact #save, Screen.-compact #log-button { display: none; }
     #columns, #source-column, #preview-column { height: 1fr; }
     #source-column, #preview-column { width: 1fr; }
     .caption { height: 1; background: $panel; color: $accent; padding-left: 1; text-style: bold; }
+    #preview-title { width: 1fr; height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
     #source { height: 1fr; background: $background; border: none; padding: 0; }
     #source .text-area--gutter { color: #8c9bb4; background: $background; }
     #source .text-area--cursor-line, #source .text-area--cursor-line-gutter { background: $panel; }
     #page-tools { height: 1; background: $surface; }
     #page-label { width: 1fr; height: 1; padding-left: 1; }
     #status { height: auto; max-height: 2; background: $surface; color: #c4cee0; padding-left: 1; }
-    #log { height: 6; max-height: 24%; border-top: solid #3c4359;
+    #log { display: none; height: 6; max-height: 24%; border-top: solid #3c4359;
            border-title-color: $accent; background: $background; }
     """
     BINDINGS = [
         Binding("ctrl+s", "save", "Save", priority=True),
         Binding("f2", "comment", "Comment", priority=True),
         Binding("f4", "show_pdf", "Show in PDF", priority=True),
+        Binding("ctrl+f4", "jump_pdf_selection", "Jump to source", priority=True, show=False),
         Binding("f5", "compile", "Compile", priority=True),
         Binding("ctrl+o", "open", "Open", priority=True),
         Binding("ctrl+n", "new", "New file", priority=True),
@@ -261,7 +264,15 @@ class Workspace(App):
                 yield self.editor
             yield PaneDivider()
             with Vertical(id="preview-column"):
-                yield Static("Compiled PDF", classes="caption")
+                with Horizontal(id="preview-header", classes="caption"):
+                    yield Static("Compiled PDF", id="preview-title")
+                    yield Button(
+                        "Jump to source",
+                        id="jump-pdf",
+                        compact=True,
+                        disabled=True,
+                        tooltip="Open the TeX source of the first selected PDF word (Ctrl+F4)",
+                    )
                 with Horizontal(id="page-tools"):
                     yield Static("No PDF", id="page-label")
                     yield Button(
@@ -295,7 +306,6 @@ class Workspace(App):
 
     async def on_mount(self):
         self.files.display = self.size.width >= 100
-        self.query_one("#log").display = self.size.height >= 30
         self.set_interval(0.15, self.paint)
         if self.initial_path:
             await self.load_document(self.initial_path)
@@ -595,6 +605,17 @@ class Workspace(App):
             self.status(str(exc))
 
     async def on_pdfview_source_requested(self, event: PDFView.SourceRequested):
+        await self.jump_to_source(event.page, event.point)
+
+    async def action_jump_pdf_selection(self):
+        if self.screen is not self.preview.screen:
+            return
+        if location := self.preview.selected_word_location():
+            await self.jump_to_source(*location)
+        else:
+            self.status("Select a PDF word to jump to its source.")
+
+    async def jump_to_source(self, page, point):
         pdf = self.sync_pdf
         if not pdf:
             self.status("Compile with F5 before using SyncTeX.")
@@ -602,7 +623,7 @@ class Workspace(App):
         generation = self.page_generation
         try:
             path, line, column = await asyncio.to_thread(
-                source_location, pdf, self.directory, event.page, *event.point
+                source_location, pdf, self.directory, page, *point
             )
             if generation != self.page_generation:
                 return
@@ -623,7 +644,7 @@ class Workspace(App):
                     self.label()
                 self.editor.move_cursor((line - 1, column - 1), center=True)
                 self.editor.focus()
-                self.status(f"Page {event.page} → {path.name}, line {line} in the last build.")
+                self.status(f"Page {page} → {path.name}, line {line} in the last build.")
 
             if path == self.document.path:
                 jump()
@@ -670,18 +691,21 @@ class Workspace(App):
 
     def on_pdfview_selection_changed(self, event: PDFView.SelectionChanged):
         selected = self.preview.has_selection
+        selection = self.preview.review_selection() if selected else None
         self.query_one("#copy-pdf", Button).disabled = not selected
+        self.query_one("#jump-pdf", Button).disabled = selection is None
         self.query_one("#comment-pdf", Button).disabled = not selected and not self.query(
             ReviewPanel
         )
         if selected:
-            selection = self.preview.review_selection()
             if selection and selection.anchor == selection.head:
                 page, index = selection.head
                 if message := self.preview.marked_words.get(page, {}).get(index):
                     self.status(message)
                     return
-            self.status("PDF text selected. F2 adds a comment · Ctrl+C copies · Escape clears.")
+            self.status(
+                "PDF text selected. Ctrl+F4 jumps to source · F2 comments · Ctrl+C copies · Esc clears."
+            )
 
     def on_pdfview_copy_requested(self, event: PDFView.CopyRequested):
         self.action_copy_pdf()
@@ -735,12 +759,12 @@ class Workspace(App):
             if not passages:
                 raise ValueError("Select a passage with PDF text.")
             first = passages[0]
-            x0, y0, x1, y1 = layers[first.page - 1].words[first.start].box
+            point = layers[first.page - 1].words[first.start].center
             source = None
             if pdf:
                 try:
                     path, line, column = await asyncio.to_thread(
-                        source_location, pdf, root.parent, first.page, (x0 + x1) / 2, (y0 + y1) / 2
+                        source_location, pdf, root.parent, first.page, *point
                     )
                     source = {
                         "file": os.path.relpath(path, root.parent),
@@ -907,6 +931,8 @@ class Workspace(App):
         }
         if event.button.id == "comment-pdf":
             await self.action_comment()
+        elif event.button.id == "jump-pdf":
+            await self.action_jump_pdf_selection()
         elif event.button.id == "terminal":
             await self.action_terminal()
         elif event.button.id == "zoom-in":

@@ -2,7 +2,7 @@ import asyncio
 import shutil
 
 import pytest
-from textual.widgets import Input, Static
+from textual.widgets import Input, RichLog, Static
 
 from herdr_latex.ui import Choice, FilePicker, Workspace
 
@@ -72,6 +72,8 @@ async def test_compile_scroll_and_agent_rebuild(tmp_path):
     path.write_text(source)
     app = Workspace(path, graphics="text")
     async with app.run_test(size=(120, 36)) as pilot:
+        log = app.query_one("#log", RichLog)
+        assert not log.display
         await eventually(lambda: app.pages == 2 and "First" in app.preview.text)
         assert "Second" in app.preview.text
         app.preview.focus()
@@ -82,9 +84,19 @@ async def test_compile_scroll_and_agent_rebuild(tmp_path):
         await eventually(lambda: "Agent revision" in app.preview.text)
         assert app.preview.reading_position() == old_position
         assert "Agent revision" in app.editor.text
-        assert app.query_one("#log").display
+        assert not log.display
         await pilot.press("f8")
-        assert not app.query_one("#log").display
+        assert log.display and log.lines
+        await pilot.click("#log-button")
+        assert not log.display
+        app.editor.load_text(
+            r"\documentclass{article}\begin{document}\undefinedcommand\end{document}"
+        )
+        await pilot.press("f5")
+        await app.build_task
+        assert log.display
+        assert "Compilation failed" in str(app.query_one("#status", Static).render())
+        assert "Agent revision" in app.preview.text
 
 
 async def test_terminal_failure_is_visible(tmp_path, monkeypatch):

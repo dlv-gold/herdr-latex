@@ -52,6 +52,7 @@ async def test_mouse_marks_words_in_both_directions_and_copies(tmp_path):
             await pilot.hover("#pdf", offset=point(view, 0, end))
             await pilot.mouse_up("#pdf", offset=point(view, 0, end))
             assert view.selected_text() == "Alpha beta\nGamma"
+            assert view.selected_word_location() == (1, (90, 80))
             frame = view.frame(view.cell)
             x, y = point(view, 0, 0)
             assert frame.getpixel((x * 8 + 4, y * 16 + 8)) != (255, 255, 255)
@@ -67,6 +68,7 @@ async def test_mouse_marks_words_in_both_directions_and_copies(tmp_path):
         await pilot.press("escape")
         assert not view.has_selection
         assert app.query_one("#copy-pdf", Button).disabled
+        assert app.query_one("#jump-pdf", Button).disabled
 
 
 async def test_drag_across_page_gap_and_keep_mark_when_zooming(tmp_path):

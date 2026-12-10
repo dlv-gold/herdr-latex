@@ -95,6 +95,9 @@ def test_workspace_shell_and_graphics(monkeypatch, split):
 
             eventually(lambda: "Compiled PDF" in screen())
             eventually(lambda: (project / ".herdr-latex/main/preview.pdf").exists())
+            eventually(lambda: "page(s) in" in screen())
+            call("pane.send_keys", {"pane_id": editor["pane_id"], "keys": ["ctrl+f4"]})
+            eventually(lambda: "Select a PDF word" in screen())
             assert any(p["terminal_id"] == source["terminal_id"] for p in panes())
             manifest = tomllib.loads((root / "herdr-plugin.toml").read_text())
             assert manifest["panes"][0]["placement"] == "overlay"

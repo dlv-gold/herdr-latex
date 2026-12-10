@@ -10,9 +10,7 @@ and the lower agent shell are optional.
 ┌───────────────────────┬───────────────────────┐
 │ Project · LaTeX source│ Compiled PDF           │
 │                       │ Pages, zoom, scrolling │
-├───────────────────────┴───────────────────────┤
-│ Build log                                     │
-└───────────────────────────────────────────────┘
+└───────────────────────┴───────────────────────┘
 ```
 
 ## Setup
@@ -84,9 +82,10 @@ change its directory yourself when it is at a shell prompt.
 
 ## Controls
 
-The Build Bench workspace uses a navy background and lavender accents. It
-opens the project tree in terminals at least 100 columns wide and the build log
-in terminals at least 30 rows tall. F9 and F8 toggle them at any size.
+The Build Bench workspace uses a navy background and lavender accents. The
+project tree opens in terminals at least 100 columns wide. **F9** toggles it.
+The build log starts hidden. Press **F8** or click **Build log** to toggle it.
+A failed compilation opens the log automatically.
 
 Drag the vertical divider between the TeX source and PDF. Move it left to widen
 the PDF or right to widen the editor. With the divider focused, **Left** and
@@ -122,6 +121,7 @@ You can also create a document from a Herdr shell:
 | Ctrl+S | Save; resolve an external-edit conflict if needed |
 | F2 / Comment | Add a review comment to the selected PDF words |
 | F4 | Show the source cursor's location in the last compiled PDF |
+| Ctrl+F4 / Jump to source | Open the source line for the first selected PDF word |
 | Ctrl+click in the PDF | Open the corresponding source line |
 | F5 | Save and compile |
 | F6 | Create/focus the lower agent shell |
@@ -146,12 +146,14 @@ tracks your reading position. Pages render as they enter the viewport, with a
 small cache for nearby pages. Successful recompilation keeps your reading
 position. Text fallback also scrolls through the complete document.
 
-Press **F4** on a source line to reveal it in the rendered PDF. **Ctrl+click**
-a typeset line to jump back to its source. If the line comes from an included
-`.tex` file, the editor opens that file and keeps compiling the original root.
-Switching source files prompts before discarding unsaved edits. In text preview,
-F4 reveals the page and Ctrl+click uses the word under the pointer. Both
-directions use the last successful build. Press F5 to refresh the map after edits.
+Press **F4** on a source line to reveal it in the rendered PDF. To go the other
+way, select PDF text and press **Ctrl+F4**, or click **Jump to source** in the PDF
+header. Both use the first selected word. **Ctrl+click** on a typeset line also
+works. If the line comes from an included `.tex` file, the editor opens that file
+and keeps compiling the original root. Switching source files prompts before
+discarding unsaved edits. In text preview, F4 reveals the page and Ctrl+click uses
+the word under the pointer. Both directions use the last successful build. Press
+**F5** to refresh the map after edits.
 
 Click and drag over PDF text to mark it in blue. Copy with **Ctrl+C** while the
 PDF is focused, or click **Copy** above the preview. Selection follows whole

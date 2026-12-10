@@ -337,13 +337,23 @@ class PDFView(ScrollView):
                         first = last
         return WordSelection(first, last) if first is not None else None
 
+    def selected_word_location(self):
+        """Return the first selected word's one-based page and PDF point."""
+        if (selection := self.review_selection()) is not None:
+            (page, index), _ = selection.bounds
+            layer = self.text_layers.get(page)
+            if layer is not None and index < len(layer.words):
+                return page + 1, layer.words[index].center
+        return None
+
     def selection_updated(self, selection):
         if self.text_mode:
-            # Textual clears the screen selection on a toolbar click. Keep the
-            # selected passage available until Copy or Comment consumes it.
+            # Textual clears the screen selection on a toolbar click. Retain the
+            # passage for actions that work on it.
             if selection is None and getattr(self.app.focused, "id", None) in {
                 "copy-pdf",
                 "comment-pdf",
+                "jump-pdf",
             }:
                 return
             self.native_selection = selection
@@ -394,8 +404,7 @@ class PDFView(ScrollView):
             index = next((i for start, end, i in spans if start <= column < end), None)
             if index is None:
                 return
-            x0, y0, x1, y1 = self.text_layers[page].words[index].box
-            point = ((x0 + x1) / 2, (y0 + y1) / 2)
+            point = self.text_layers[page].words[index].center
         else:
             left, top = self.page_origin(page)
             px = (x + 0.5) * self.cell[0] - left

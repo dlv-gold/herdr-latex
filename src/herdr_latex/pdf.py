@@ -20,6 +20,11 @@ class PDFWord:
     box: tuple[float, float, float, float]
     line: int
 
+    @property
+    def center(self):
+        x0, y0, x1, y1 = self.box
+        return (x0 + x1) / 2, (y0 + y1) / 2
+
 
 @dataclass(frozen=True)
 class PDFWords:
